@@ -1,0 +1,61 @@
+name: Windows Cloud PC - AnyDesk
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Start Building...
+    runs-on: windows-latest
+    timeout-minutes: 350
+
+    steps:
+      - name: Install AnyDesk
+        shell: pwsh
+        run: |
+          $installer = Join-Path $env:TEMP "AnyDesk.exe"
+          Invoke-WebRequest -Uri "https://download.anydesk.com/AnyDesk.exe" -OutFile $installer
+          & $installer --install "C:\AnyDesk" --silent --start-with-win
+          $exe = "C:\AnyDesk\AnyDesk.exe"
+          for ($i = 0; $i -lt 30 -and -not (Test-Path $exe); $i++) { Start-Sleep -Seconds 2 }
+          if (-not (Test-Path $exe)) { throw "AnyDesk não foi instalado em $exe" }
+          Write-Host "AnyDesk instalado."
+
+      - name: Set password and get ID
+        shell: pwsh
+        env:
+          ANYDESK_PW: ${{ secrets.ANYDESK_PW }}
+        run: |
+          $exe = "C:\AnyDesk\AnyDesk.exe"
+          if ([string]::IsNullOrEmpty($env:ANYDESK_PW)) { throw "O secret ANYDESK_PW não está definido." }
+          Start-Sleep -Seconds 10
+          $env:ANYDESK_PW | & $exe --set-password
+          $id = ""
+          for ($i = 0; $i -lt 12; $i++) {
+            $id = (& $exe --get-id | Out-String).Trim()
+            if ($id -match '^\d+$') { break }
+            Start-Sleep -Seconds 5
+          }
+          if ($id -notmatch '^\d+$') { throw "Não foi possível obter o ID do AnyDesk." }
+          Write-Host "AnyDesk ID: $id"
+
+      - name: Monitor and keep alive
+        shell: pwsh
+        run: |
+          $exe = "C:\AnyDesk\AnyDesk.exe"
+          $end = (Get-Date).AddHours(5.5)
+          while ((Get-Date) -lt $end) {
+            if (-not (Get-Process -Name "AnyDesk" -ErrorAction SilentlyContinue)) {
+              Write-Host "AnyDesk não está a correr, a reiniciar..."
+              Start-Process -FilePath $exe
+            }
+            Start-Sleep -Seconds 60
+          }
+          Write-Host "Tempo terminado."
+
+      - name: Clean up
+        if: always()
+        shell: pwsh
+        run: |
+          Remove-Item "$env:TEMP\AnyDesk.exe" -Force -ErrorAction SilentlyContinue
+          Write-Host "Limpeza completa."
